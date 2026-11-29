@@ -1,0 +1,25 @@
+
+# Backend framework
+fastapi
+uvicorn[standard]
+
+# Environment variables and configuration
+python-dotenv
+pydantic>=2.0,<3.0
+pydantic-settings
+
+# Groq AI integration
+groq
+
+# Database
+sqlalchemy
+psycopg[binary]
+alembic
+
+# Google authentication and OAuth
+authlib
+httpx
+cryptography
+
+# Testing
+pytest
