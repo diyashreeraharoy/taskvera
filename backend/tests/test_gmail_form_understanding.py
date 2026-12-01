@@ -17,7 +17,10 @@ def make_processing_result(**overrides):
                 "processing_status": "processed",
                 "extracted_document": {
                     "file_type": "pdf",
-                    "text": "Student Registration Form\nName:\nEmail:\nDate of Birth:",
+                    "text": (
+                        "Student Registration Form\n"
+                        "Name:\nEmail:\nDate of Birth:"
+                    ),
                     "page_count": 1,
                     "warnings": [],
                 },
@@ -335,10 +338,108 @@ def test_empty_attachment_list_requires_review():
     assert result["understood_forms"] == []
 
 
-def test_unknown_workflow_status_is_not_processed():
-    result = understand_gmail_forms(
-        make_processing_result(workflow_status="unknown_status")
+def test_unknown_workflow_status_is_rejected():
+    with pytest.raises(ValueError):
+        understand_gmail_forms(
+            make_processing_result(workflow_status="unknown_status")
+        )
+
+
+def test_duplicate_attachment_ids_are_rejected():
+    attachment = {
+        "attachment_id": "attachment_001",
+        "filename": "registration.pdf",
+        "processing_status": "processed",
+        "extracted_document": {"text": "Registration Form"},
+    }
+
+    with pytest.raises(ValueError, match="Duplicate processed attachment IDs"):
+        understand_gmail_forms(
+            make_processing_result(
+                processed_attachments=[attachment, attachment]
+            )
+        )
+
+
+def test_too_many_attachments_are_rejected():
+    attachments = [
+        {
+            "attachment_id": f"attachment_{index}",
+            "filename": f"form_{index}.pdf",
+            "processing_status": "failed",
+            "extracted_document": None,
+        }
+        for index in range(51)
+    ]
+
+    with pytest.raises(ValueError):
+        understand_gmail_forms(
+            make_processing_result(processed_attachments=attachments)
+        )
+
+
+def test_invalid_processing_status_is_rejected():
+    with pytest.raises(ValueError):
+        understand_gmail_forms(
+            make_processing_result(
+                processed_attachments=[
+                    {
+                        "attachment_id": "attachment_001",
+                        "filename": "registration.pdf",
+                        "processing_status": "approved",
+                        "extracted_document": None,
+                    }
+                ]
+            )
+        )
+
+
+def test_invalid_understanding_result_is_handled_safely(monkeypatch):
+    mock_understand_form(
+        monkeypatch,
+        response="not a dictionary",
     )
 
-    assert result["understanding_status"] == "not_processed"
-    assert result["automatic_submission_allowed"] is False
+    result = understand_gmail_forms(make_processing_result())
+
+    assert result["understanding_status"] == "needs_review"
+    assert result["understood_forms"][0]["understanding_status"] == "failed"
+    assert "not a dictionary" not in str(result)
+
+
+def test_success_with_skipped_attachment_is_partial(monkeypatch):
+    mock_understand_form(monkeypatch)
+
+    result = understand_gmail_forms(
+        make_processing_result(
+            processed_attachments=[
+                {
+                    "attachment_id": "attachment_001",
+                    "filename": "registration.pdf",
+                    "processing_status": "processed",
+                    "extracted_document": {
+                        "text": "Registration Form",
+                    },
+                },
+                {
+                    "attachment_id": "attachment_002",
+                    "filename": "unreadable.pdf",
+                    "processing_status": "processed",
+                    "extracted_document": {
+                        "text": "   ",
+                    },
+                },
+            ]
+        )
+    )
+
+    assert result["understanding_status"] == "partially_completed"
+    assert len(result["understood_forms"]) == 1
+    assert len(result["warnings"]) > 0
+
+
+def test_oversized_discovery_id_is_rejected():
+    with pytest.raises(ValueError):
+        understand_gmail_forms(
+            make_processing_result(discovery_id="x" * 101)
+        )
