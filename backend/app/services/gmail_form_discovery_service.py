@@ -168,6 +168,10 @@ class DiscoveredForm(BaseModel):
     sender: str
     received_at: int
 
+    # Preserve email context for the classification service.
+    snippet: str = ""
+    body_text: str = ""
+
     attachments: list[DiscoveredAttachment] = Field(
         default_factory=list
     )
@@ -183,6 +187,7 @@ class DiscoveredForm(BaseModel):
     ] = "pending_classification"
 
     requires_user_review: Literal[True] = True
+   
 
 
 # ---------------------------------------------------------
@@ -420,15 +425,17 @@ def discover_forms_from_message(
     )
 
     result = DiscoveredForm(
-        discovery_id=discovery_id,
-        message_id=message.message_id,
-        thread_id=message.thread_id,
-        subject=message.subject,
-        sender=message.sender,
-        received_at=message.received_at,
-        attachments=discovered_attachments,
-        form_links=discovered_links,
-        detection_reasons=detection_reasons,
+    discovery_id=discovery_id,
+    message_id=message.message_id,
+    thread_id=message.thread_id,
+    subject=message.subject,
+    sender=message.sender,
+    received_at=message.received_at,
+    snippet=message.snippet,
+    body_text=message.body_text,
+    attachments=discovered_attachments,
+    form_links=discovered_links,
+    detection_reasons=detection_reasons,
     )
 
     return result.model_dump()
