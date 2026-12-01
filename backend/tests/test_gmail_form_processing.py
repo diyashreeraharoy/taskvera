@@ -103,7 +103,7 @@ def test_uncertain_candidate_waits_for_user_review():
     assert result["processed_attachments"] == []
 
 
-def test_missing_downloaded_attachment_is_not_processed():
+def test_missing_downloaded_attachment_waits_for_review():
     result = process_gmail_form_candidate(
         discovery=make_discovery(),
         classification=make_classification(),
@@ -111,9 +111,12 @@ def test_missing_downloaded_attachment_is_not_processed():
         document_processor=mock_document_processor,
     )
 
-    assert result["workflow_status"] == "ready_for_form_understanding"
+    assert result["workflow_status"] == "awaiting_user_review"
     assert result["processed_attachments"] == []
-    assert any("has not been downloaded" in warning for warning in result["warnings"])
+    assert any(
+        "has not been downloaded" in warning
+        for warning in result["warnings"]
+    )
 
 
 def test_missing_document_processor_skips_processing():
@@ -123,8 +126,12 @@ def test_missing_document_processor_skips_processing():
         downloaded_attachments=[make_downloaded_attachment()],
     )
 
+    assert result["workflow_status"] == "awaiting_user_review"
     assert result["processed_attachments"] == []
-    assert any("Document processor was not provided" in warning for warning in result["warnings"])
+    assert any(
+        "Document processor was not provided" in warning
+        for warning in result["warnings"]
+    )
 
 
 def test_document_processing_failure_is_handled_safely():
@@ -204,10 +211,14 @@ def test_filename_mismatch_prevents_processing():
     )
 
     assert result["processed_attachments"] == []
-    assert any("metadata mismatch" in warning for warning in result["warnings"])
+    assert result["workflow_status"] == "awaiting_user_review"
+    assert any(
+        "metadata mismatch" in warning
+        for warning in result["warnings"]
+    )
 
 
-def test_form_link_is_preserved():
+def test_form_link_is_preserved_but_not_marked_ready():
     result = process_gmail_form_candidate(
         discovery=make_discovery(
             attachments=[],
@@ -217,7 +228,11 @@ def test_form_link_is_preserved():
     )
 
     assert result["form_links"] == ["https://forms.gle/example123"]
-    assert result["workflow_status"] == "ready_for_form_understanding"
+    assert result["workflow_status"] == "awaiting_user_review"
+    assert any(
+        "have been identified but have not been opened" in warning
+        for warning in result["warnings"]
+    )
 
 
 def test_unsupported_attachment_is_skipped():
@@ -242,7 +257,11 @@ def test_unsupported_attachment_is_skipped():
     )
 
     assert result["processed_attachments"] == []
-    assert any("Unsupported attachment type" in warning for warning in result["warnings"])
+    assert result["workflow_status"] == "awaiting_user_review"
+    assert any(
+        "Unsupported attachment type" in warning
+        for warning in result["warnings"]
+    )
 
 
 def test_automatic_submission_is_never_allowed():
@@ -326,3 +345,152 @@ def test_discovery_id_is_preserved():
     )
 
     assert result["discovery_id"] == "discovery_001"
+
+
+def test_downloaded_attachment_not_in_discovery_is_rejected():
+    with pytest.raises(ValueError, match="does not belong to this discovery"):
+        process_gmail_form_candidate(
+            discovery=make_discovery(),
+            classification=make_classification(),
+            downloaded_attachments=[
+                make_downloaded_attachment(
+                    attachment_id="unknown_attachment"
+                )
+            ],
+            document_processor=mock_document_processor,
+        )
+
+
+def test_oversized_attachment_is_rejected():
+    with pytest.raises(ValueError):
+        process_gmail_form_candidate(
+            discovery=make_discovery(),
+            classification=make_classification(),
+            downloaded_attachments=[
+                make_downloaded_attachment(
+                    file_bytes=b"x" * (10 * 1024 * 1024 + 1)
+                )
+            ],
+            document_processor=mock_document_processor,
+        )
+
+
+def test_invalid_form_link_is_rejected():
+    with pytest.raises(ValueError, match="Invalid discovered form link"):
+        process_gmail_form_candidate(
+            discovery=make_discovery(
+                attachments=[],
+                form_links=["javascript:alert(1)"],
+            ),
+            classification=make_classification(),
+        )
+
+
+def test_invalid_discovered_filename_is_rejected():
+    with pytest.raises(ValueError, match="Invalid discovered attachment filename"):
+        process_gmail_form_candidate(
+            discovery=make_discovery(
+                attachments=[
+                    {
+                        "attachment_id": "attachment_001",
+                        "filename": "../private.pdf",
+                        "file_type": "pdf",
+                    }
+                ]
+            ),
+            classification=make_classification(),
+        )
+
+
+def test_invalid_form_category_is_rejected():
+    with pytest.raises(ValueError, match="Invalid form category"):
+        process_gmail_form_candidate(
+            discovery=make_discovery(),
+            classification=make_classification(
+                form_category="approved",
+            ),
+        )
+
+
+def test_link_only_candidate_never_claims_attachment_readiness():
+    result = process_gmail_form_candidate(
+        discovery=make_discovery(
+            attachments=[],
+            form_links=["https://forms.gle/example123"],
+        ),
+        classification=make_classification(),
+    )
+
+    assert result["workflow_status"] == "awaiting_user_review"
+    assert result["processed_attachments"] == []
+
+
+def test_no_attachments_or_links_waits_for_review():
+    result = process_gmail_form_candidate(
+        discovery=make_discovery(
+            attachments=[],
+            form_links=[],
+        ),
+        classification=make_classification(),
+    )
+
+    assert result["workflow_status"] == "awaiting_user_review"
+    assert any(
+        "No attachment was processed" in warning
+        for warning in result["warnings"]
+    )
+
+
+def test_processor_returning_invalid_result_is_handled_safely():
+    def invalid_processor(file_bytes, filename):
+        return "not a dictionary"
+
+    result = process_gmail_form_candidate(
+        discovery=make_discovery(),
+        classification=make_classification(),
+        downloaded_attachments=[make_downloaded_attachment()],
+        document_processor=invalid_processor,
+    )
+
+    assert result["workflow_status"] == "attachment_processing_failed"
+    assert result["processed_attachments"][0]["processing_status"] == "failed"
+
+
+def test_mixed_success_and_failure_reports_failure():
+    discovery = make_discovery(
+        attachments=[
+            {
+                "attachment_id": "attachment_001",
+                "filename": "registration.pdf",
+                "file_type": "pdf",
+            },
+            {
+                "attachment_id": "attachment_002",
+                "filename": "instructions.docx",
+                "file_type": "docx",
+            },
+        ]
+    )
+
+    downloaded = [
+        make_downloaded_attachment(),
+        make_downloaded_attachment(
+            attachment_id="attachment_002",
+            filename="instructions.docx",
+        ),
+    ]
+
+    def mixed_processor(file_bytes, filename):
+        if filename == "instructions.docx":
+            raise RuntimeError("Internal error")
+        return {"text": "Registration form"}
+
+    result = process_gmail_form_candidate(
+        discovery=discovery,
+        classification=make_classification(),
+        downloaded_attachments=downloaded,
+        document_processor=mixed_processor,
+    )
+
+    assert result["workflow_status"] == "attachment_processing_failed"
+    assert len(result["processed_attachments"]) == 2
