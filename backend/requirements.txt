@@ -11,6 +11,9 @@ pydantic-settings
 # Groq AI integration
 groq
 
+# Text-to-Speech (free neural TTS for en, hi, bn)
+edge-tts>=7.3.0
+
 # Database
 sqlalchemy
 psycopg[binary]
