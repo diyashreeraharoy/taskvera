@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.database.connection import Base, engine
 import app.models  # makes sure all tables are known
-from app.routers import auth , tasks , planner
+from app.routers import auth , tasks , planner , events , bills
 
 Base.metadata.create_all(bind=engine)  # creates missing tables in Neon
 
@@ -22,6 +22,8 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(tasks.router)
 app.include_router(planner.router)
+app.include_router(events.router)
+app.include_router(bills.router)
 
 
 @app.get("/")
